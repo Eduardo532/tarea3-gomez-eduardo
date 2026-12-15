@@ -1,6 +1,8 @@
 package cl.ufro.biblioteca.prestamos.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 
 import java.io.BufferedReader;
@@ -8,6 +10,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -20,16 +23,21 @@ public class CatalogoLibrosService {
 
     private final Set<String> codigos;
 
+    @Autowired
     public CatalogoLibrosService() {
-        this.codigos = cargarCodigosDesdeCsv(RUTA_CATALOGO);
+        this(new ClassPathResource(RUTA_CATALOGO));
+    }
+
+    public CatalogoLibrosService(Resource catalogoResource) {
+        Objects.requireNonNull(catalogoResource, "catalogoResource no puede ser nulo");
+        this.codigos = cargarCodigosDesdeCsv(catalogoResource);
     }
 
     public Set<String> obtenerCodigos() {
         return codigos;
     }
 
-    private Set<String> cargarCodigosDesdeCsv(String ruta) {
-        ClassPathResource resource = new ClassPathResource(ruta);
+    private Set<String> cargarCodigosDesdeCsv(Resource resource) {
         Set<String> resultado = new HashSet<>();
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(resource.getInputStream(), StandardCharsets.UTF_8))) {
@@ -46,7 +54,7 @@ public class CatalogoLibrosService {
                 }
             }
         } catch (IOException e) {
-            throw new IllegalStateException("No se pudo cargar el catálogo de libros desde " + ruta, e);
+            throw new IllegalStateException("No se pudo cargar el catálogo de libros desde " + resource.getDescription(), e);
         }
         return Set.copyOf(resultado);
     }
