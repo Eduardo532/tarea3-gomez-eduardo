@@ -267,6 +267,14 @@ class PrestamoValidatorTest {
     }
 
     @Test
+    void constructorConRelojPorDefectoDebeValidarCorrectamente() {
+        PrestamoValidator validatorPorDefecto = new PrestamoValidator(CATALOGO);
+        ResultadoValidacion resultado = validatorPorDefecto.validar("INF-0042,20.345.678-6,estudiante,2026-11-10,2026-11-17");
+
+        assertTrue(resultado.valido());
+    }
+
+    @Test
     void multiplesErroresDebenReportarseEnOrdenDeLaCadena() {
         ResultadoValidacion resultado = validator.validar("INF-9999,20.345.678-9,estudiante,2026-12-01,2026-12-20");
 
