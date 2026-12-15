@@ -8,94 +8,139 @@ import java.time.format.ResolverStyle;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * Validador de solicitudes de préstamo de libros.
+ * Validador de solicitudes de préstamo de libros para la Biblioteca Central UFRO.
  */
 public class PrestamoValidator {
 
+    private static final int CANTIDAD_CAMPOS_ESPERADA = 5;
     private static final Pattern CODIGO_PATTERN = Pattern.compile("^[A-Z]{3}-\\d{4}$");
     private static final Pattern RUT_PATTERN = Pattern.compile("^\\d{2}\\.\\d{3}\\.\\d{3}-[0-9K]$");
     private static final DateTimeFormatter FECHA_FORMATTER = DateTimeFormatter.ofPattern("uuuu-MM-dd")
             .withResolverStyle(ResolverStyle.STRICT);
+    private static final Map<String, Integer> PLAZOS_MAXIMOS_POR_TIPO = Map.of(
+            "estudiante", 7,
+            "funcionario", 10,
+            "docente", 14
+    );
+    private static final String MSG_FORMATO_FECHA_NO_VALIDO = "Formato de fecha no válido";
 
     private final Set<String> codigosLibros;
     private final Clock clock;
 
-    public PrestamoValidator(Set<String> codigosLibros, Clock clock) {
-        this.codigosLibros = codigosLibros;
-        this.clock = clock;
+    public PrestamoValidator(Set<String> codigosLibros) {
+        this(codigosLibros, Clock.systemDefaultZone());
     }
 
+    public PrestamoValidator(Set<String> codigosLibros, Clock clock) {
+        this.codigosLibros = Set.copyOf(Objects.requireNonNull(codigosLibros, "codigosLibros no puede ser nulo"));
+        this.clock = Objects.requireNonNull(clock, "clock no puede ser nulo");
+    }
+
+    /**
+     * Valida una cadena de solicitud con 5 campos separados por coma.
+     */
     public ResultadoValidacion validar(String cadena) {
         if (cadena == null) {
             return ResultadoValidacion.errorCadena("La cadena debe contener exactamente 5 campos");
         }
         String[] campos = cadena.split(",", -1);
-        if (campos.length != 5) {
+        if (campos.length != CANTIDAD_CAMPOS_ESPERADA) {
             return ResultadoValidacion.errorCadena("La cadena debe contener exactamente 5 campos");
         }
 
         List<ErrorValidacion> errores = new ArrayList<>();
 
-        String codigoLibro = campos[0];
+        validarCodigoLibro(campos[0], errores);
+        validarRutUsuario(campos[1], errores);
+        boolean tipoUsuarioValido = validarTipoUsuario(campos[2], errores);
+        Optional<LocalDate> fechaPrestamo = validarFechaPrestamo(campos[3], errores);
+        validarFechaDevolucion(campos[4], fechaPrestamo.orElse(null), tipoUsuarioValido ? campos[2] : null, errores);
+
+        return errores.isEmpty()
+                ? ResultadoValidacion.exitoso()
+                : ResultadoValidacion.conErrores(errores);
+    }
+
+    private void validarCodigoLibro(String codigoLibro, List<ErrorValidacion> errores) {
         if (!CODIGO_PATTERN.matcher(codigoLibro).matches()) {
             errores.add(new ErrorValidacion("codigo_libro", "Formato de código no válido"));
-        } else if (!codigosLibros.contains(codigoLibro)) {
+            return;
+        }
+        if (!codigosLibros.contains(codigoLibro)) {
             errores.add(new ErrorValidacion("codigo_libro", "Código no encontrado en el catálogo"));
         }
+    }
 
-        String rutUsuario = campos[1];
+    private void validarRutUsuario(String rutUsuario, List<ErrorValidacion> errores) {
         if (!RUT_PATTERN.matcher(rutUsuario).matches()) {
             errores.add(new ErrorValidacion("rut_usuario", "Formato de RUT no válido"));
-        } else if (!esRutValido(rutUsuario)) {
+            return;
+        }
+        if (!esRutValido(rutUsuario)) {
             errores.add(new ErrorValidacion("rut_usuario", "Dígito verificador incorrecto"));
         }
+    }
 
-        String tipoUsuario = campos[2];
-        boolean tipoUsuarioValido = "estudiante".equals(tipoUsuario)
-                || "docente".equals(tipoUsuario)
-                || "funcionario".equals(tipoUsuario);
-        if (!tipoUsuarioValido) {
+    private boolean validarTipoUsuario(String tipoUsuario, List<ErrorValidacion> errores) {
+        if (!PLAZOS_MAXIMOS_POR_TIPO.containsKey(tipoUsuario)) {
             errores.add(new ErrorValidacion("tipo_usuario", "Tipo de usuario no válido"));
+            return false;
         }
+        return true;
+    }
 
-        LocalDate fechaPrestamo = null;
-        boolean fechaPrestamoValida = false;
+    private Optional<LocalDate> validarFechaPrestamo(String textoFecha, List<ErrorValidacion> errores) {
+        Optional<LocalDate> fecha = parsearFecha(textoFecha);
+        if (fecha.isEmpty()) {
+            errores.add(new ErrorValidacion("fecha_prestamo", MSG_FORMATO_FECHA_NO_VALIDO));
+            return Optional.empty();
+        }
+        if (fecha.get().isAfter(LocalDate.now(clock))) {
+            errores.add(new ErrorValidacion("fecha_prestamo", "La fecha de préstamo no puede ser posterior a la fecha actual"));
+            return Optional.empty();
+        }
+        return fecha;
+    }
+
+    private void validarFechaDevolucion(
+            String textoFecha,
+            LocalDate fechaPrestamo,
+            String tipoUsuarioValido,
+            List<ErrorValidacion> errores
+    ) {
+        Optional<LocalDate> fechaDevolucion = parsearFecha(textoFecha);
+        if (fechaDevolucion.isEmpty()) {
+            errores.add(new ErrorValidacion("fecha_devolucion", MSG_FORMATO_FECHA_NO_VALIDO));
+            return;
+        }
+        if (fechaPrestamo == null || tipoUsuarioValido == null) {
+            return;
+        }
+        LocalDate devolucion = fechaDevolucion.get();
+        if (!devolucion.isAfter(fechaPrestamo)) {
+            errores.add(new ErrorValidacion("fecha_devolucion", "La fecha de devolución debe ser posterior a la fecha de préstamo"));
+            return;
+        }
+        int maxDias = PLAZOS_MAXIMOS_POR_TIPO.get(tipoUsuarioValido);
+        long dias = ChronoUnit.DAYS.between(fechaPrestamo, devolucion);
+        if (dias > maxDias) {
+            errores.add(new ErrorValidacion("fecha_devolucion", "El plazo excede el máximo permitido para el tipo de usuario"));
+        }
+    }
+
+    private Optional<LocalDate> parsearFecha(String textoFecha) {
         try {
-            fechaPrestamo = LocalDate.parse(campos[3], FECHA_FORMATTER);
-            if (fechaPrestamo.isAfter(LocalDate.now(clock))) {
-                errores.add(new ErrorValidacion("fecha_prestamo", "La fecha de préstamo no puede ser posterior a la fecha actual"));
-            } else {
-                fechaPrestamoValida = true;
-            }
+            return Optional.of(LocalDate.parse(textoFecha, FECHA_FORMATTER));
         } catch (DateTimeParseException e) {
-            errores.add(new ErrorValidacion("fecha_prestamo", "Formato de fecha no válido"));
+            return Optional.empty();
         }
-
-        try {
-            LocalDate fechaDevolucion = LocalDate.parse(campos[4], FECHA_FORMATTER);
-            if (fechaPrestamoValida && tipoUsuarioValido) {
-                if (!fechaDevolucion.isAfter(fechaPrestamo)) {
-                    errores.add(new ErrorValidacion("fecha_devolucion", "La fecha de devolución debe ser posterior a la fecha de préstamo"));
-                } else {
-                    int maxDias = "estudiante".equals(tipoUsuario) ? 7 : ("funcionario".equals(tipoUsuario) ? 10 : 14);
-                    long dias = ChronoUnit.DAYS.between(fechaPrestamo, fechaDevolucion);
-                    if (dias > maxDias) {
-                        errores.add(new ErrorValidacion("fecha_devolucion", "El plazo excede el máximo permitido para el tipo de usuario"));
-                    }
-                }
-            }
-        } catch (DateTimeParseException e) {
-            errores.add(new ErrorValidacion("fecha_devolucion", "Formato de fecha no válido"));
-        }
-
-        if (errores.isEmpty()) {
-            return ResultadoValidacion.exitoso();
-        }
-        return ResultadoValidacion.conErrores(errores);
     }
 
     private boolean esRutValido(String rut) {
@@ -111,7 +156,11 @@ public class PrestamoValidator {
         }
 
         int resto = 11 - (suma % 11);
-        char dvCalculado = (resto == 11) ? '0' : (resto == 10) ? 'K' : (char) ('0' + resto);
+        char dvCalculado = switch (resto) {
+            case 11 -> '0';
+            case 10 -> 'K';
+            default -> (char) ('0' + resto);
+        };
         return dvIngresado == dvCalculado;
     }
 }

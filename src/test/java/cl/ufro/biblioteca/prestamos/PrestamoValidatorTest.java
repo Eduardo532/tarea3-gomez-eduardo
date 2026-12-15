@@ -222,6 +222,51 @@ class PrestamoValidatorTest {
     }
 
     @Test
+    void siFechaPrestamoEsInvalidaSoloValidaFormatoDeFechaDevolucion() {
+        ResultadoValidacion resultado = validator.validar("QUI-0015,12.345.678-5,estudiante,2026-12-20,2026-12-01");
+
+        assertFalse(resultado.valido());
+        assertEquals(
+                List.of(new ErrorValidacion("fecha_prestamo", "La fecha de préstamo no puede ser posterior a la fecha actual")),
+                resultado.errores()
+        );
+    }
+
+    @Test
+    void cadenaConMasDeCincoCamposDebeRetornarErrorCadena() {
+        ResultadoValidacion resultado = validator.validar("INF-0042,20.345.678-6,estudiante,2026-11-10,2026-11-17,extra");
+
+        assertFalse(resultado.valido());
+        assertTrue(resultado.errorCantidadCampos());
+        assertEquals(
+                List.of(new ErrorValidacion("cadena", "La cadena debe contener exactamente 5 campos")),
+                resultado.errores()
+        );
+    }
+
+    @Test
+    void funcionarioConPlazoMayorADiezDiasDebeReportarPlazoExcedido() {
+        ResultadoValidacion resultado = validator.validar("MAT-0107,18.000.002-K,funcionario,2026-12-01,2026-12-12");
+
+        assertFalse(resultado.valido());
+        assertEquals(
+                List.of(new ErrorValidacion("fecha_devolucion", "El plazo excede el máximo permitido para el tipo de usuario")),
+                resultado.errores()
+        );
+    }
+
+    @Test
+    void docenteConPlazoMayorACatorceDiasDebeReportarPlazoExcedido() {
+        ResultadoValidacion resultado = validator.validar("HIS-0500,19.876.543-0,docente,2026-12-01,2026-12-16");
+
+        assertFalse(resultado.valido());
+        assertEquals(
+                List.of(new ErrorValidacion("fecha_devolucion", "El plazo excede el máximo permitido para el tipo de usuario")),
+                resultado.errores()
+        );
+    }
+
+    @Test
     void multiplesErroresDebenReportarseEnOrdenDeLaCadena() {
         ResultadoValidacion resultado = validator.validar("INF-9999,20.345.678-9,estudiante,2026-12-01,2026-12-20");
 
