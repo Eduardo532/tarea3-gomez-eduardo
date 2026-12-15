@@ -1,5 +1,7 @@
 HELP.md
 target/
+.sonar/
+.scannerwork/
 .mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/
